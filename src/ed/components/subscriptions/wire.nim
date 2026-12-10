@@ -273,7 +273,7 @@ proc send*(
   # Build source set
   var source = op_ctx.source
   if source.len == 0:
-    source.incl self.id
+    source.add_source self.id
 
   debug "sending message", msg
 

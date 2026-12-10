@@ -473,7 +473,7 @@ proc destroy*[T](self: Ed[T], publish = true, op_ctx = OperationContext()) =
     # incl, not `+`/union: HashSet union instantiates `items(HashSet)` here, where
     # Ed's own `items` overloads shadow std/sets' and break the compile.
     var source = op_ctx.source
-    source.incl self.ctx.id
+    source.add_source self.ctx.id
     self.publish_destroy OperationContext(source: source)
 
 method destroy*(self: EdRef) {.base, gcsafe.}
@@ -491,7 +491,7 @@ proc set_owner*(ctx: EdContext, obj: EdRef, owner_id: string) =
   # the OWNS_MEMBERS member index: destroy_owned's member pass resolves owned
   # ids through ctx.ref_pool, and a bare id never matches a pool key -- the ref
   # would silently escape the cascade (and leak everything *it* owns).
-  ctx.owned_by.mget_or_put(owner_id, init_hash_set[string]()).incl(
+  ctx.owned_by.mget_or_put(owner_id, init_hash_set[string](2)).incl(
     $obj.type_id & ":" & obj.id
   )
 
@@ -547,7 +547,7 @@ method destroy*(self: EdRef) {.base, gcsafe.} =
   let ctx = if self.ctx != nil: self.ctx else: Ed.thread_ctx
   let first = not self.destroyed
   var source = ref_destroy_source
-  source.incl ctx.id
+  source.add_source ctx.id
   if first:
     self.run_destroy_listeners()
   if not self.lifetime.is_nil:

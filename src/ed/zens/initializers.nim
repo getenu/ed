@@ -48,7 +48,7 @@ proc relay_fill*[T](item: Ed[T], op_ctx: OperationContext) =
   # already set there and `current_owner_id` is empty -- both paths covered.
   if current_owner_id.len > 0 and item.owner_id != current_owner_id:
     item.owner_id = current_owner_id
-    item.ctx.owned_by.mget_or_put(current_owner_id, init_hash_set[string]()).incl(
+    item.ctx.owned_by.mget_or_put(current_owner_id, init_hash_set[string](2)).incl(
       item.id
     )
   # A fill is the one place a placeholder becomes a real object, so it's the
@@ -548,7 +548,14 @@ proc defaults[T](
     if REJECT_STALE in flags:
       fail "REJECT_STALE only applies to registers (an Ed value); " & $Ed[T] &
         " would quietly stay last-write-wins"
-  let body = EdBody[T, O](flags: flags, placeholder: placeholder)
+  # The callback tables start small: a table allocates 64 slots on its first
+  # insert, and a body usually has a callback or two.
+  let body = EdBody[T, O](
+    flags: flags,
+    placeholder: placeholder,
+    changed_callbacks: init_ordered_table[EID, ChangeCallback[O]](2),
+    callback_gens: init_table[EID, int](2),
+  )
   self.body = body
 
   create_initializer(self)
@@ -588,7 +595,7 @@ proc defaults[T](
   {.gcsafe.}:
     if current_owner_id.len > 0:
       self.owner_id = current_owner_id
-      ctx.owned_by.mget_or_put(current_owner_id, init_hash_set[string]()).incl(self.id)
+      ctx.owned_by.mget_or_put(current_owner_id, init_hash_set[string](2)).incl(self.id)
 
   assert self.ctx == nil
   self.ctx = ctx

@@ -32,9 +32,16 @@ proc init*[T](
     shift: shift,
   )
 
+proc add_source*(source: var HashSet[string], id: string) {.inline.} =
+  ## `source.incl id`, but an empty set starts small: a HashSet allocates 64
+  ## slots on its first `incl`, and a source set holds one or two ids.
+  if source.len == 0:
+    source = init_hash_set[string](2)
+  source.incl id
+
 proc init*(
     _: type OperationContext,
-    source: HashSet[string] = init_hash_set[string](),
+    source: HashSet[string] = init_hash_set[string](2),
     ctx: EdContext = nil,
     origin = "",
     op_id: int64 = 0,
@@ -46,7 +53,7 @@ proc init*(
   result.op_id = op_id
   result.base_lsn = base_lsn
   if ?ctx:
-    result.source.incl ctx.id
+    result.source.add_source ctx.id
   when defined(ed_trace):
     result.trace = get_stack_trace()
 

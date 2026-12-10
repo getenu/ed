@@ -27,7 +27,7 @@ proc fanout(
   ## serialization). The caller pre-filters `targets` for source/skip rules.
   var source = op_ctx.source
   if source.len == 0:
-    source.incl self.id
+    source.add_source self.id
   var body, body_no_overwrite: string
   for sub in targets:
     if ed_partial and sub.partial and msg.kind notin {DESTROY, REF_DESTROY} and

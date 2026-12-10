@@ -452,7 +452,7 @@ proc ref_count*[O](self: EdContext, changes: seq[Change[O]], ed_id: string) =
         else:
           ed_id
       if ADDED in change.changes:
-        self.owned_by.mget_or_put(owner, init_hash_set[string]()).incl(id)
+        self.owned_by.mget_or_put(owner, init_hash_set[string](2)).incl(id)
       if REMOVED in change.changes and owner in self.owned_by:
         self.owned_by[owner].excl(id)
 

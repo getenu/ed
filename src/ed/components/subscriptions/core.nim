@@ -406,7 +406,7 @@ proc handle_create(self: EdContext, msg: Message, source: HashSet[string]) =
         "' -> '" & msg.owner_id & "'",
     )
     body.owner_id = msg.owner_id
-    self.owned_by.mget_or_put(msg.owner_id, init_hash_set[string]()).incl(
+    self.owned_by.mget_or_put(msg.owner_id, init_hash_set[string](2)).incl(
       msg.object_id
     )
   when ed_partial:
@@ -621,7 +621,7 @@ proc handle_release_keys(
         # Relay to our own subscribers (downstream clones); the accumulated
         # source stops it echoing back the way it came.
         var fwd_source = source
-        fwd_source.incl self.id
+        fwd_source.add_source self.id
         for s in self.subscribers:
           if s.ctx_id notin fwd_source:
             self.send(
@@ -665,7 +665,7 @@ proc handle_request(self: EdContext, msg: Message, source: HashSet[string]) =
       # future ops stream (a missing chunk pops in when someone builds
       # there). RELEASE retracts.
       for key_bin in msg.obj.from_flatty(seq[string]):
-        s.key_interest.mget_or_put(msg.object_id, init_hash_set[string]()).incl(
+        s.key_interest.mget_or_put(msg.object_id, init_hash_set[string](2)).incl(
           key_bin
         )
       var missing: seq[string]
