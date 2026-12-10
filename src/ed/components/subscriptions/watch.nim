@@ -3,7 +3,8 @@
 ## callbacks live on the body (sentinel model), the proxy arrives as `it`.
 
 import
-  std/[importutils, tables, sets, intsets, times, strutils, macros, os, heapqueue]
+  std/[importutils, tables, sets, intsets, strutils, macros, heapqueue]
+when not defined(ed_embedded): import std/[times, os]
 import ed/[core, types {.all.}], ed/zens/[contexts, private, initializers {.all.}]
 import ed/components/private/global_state
 import ed/lifecycle

@@ -1,7 +1,12 @@
-import std/[tables, intsets, locks]
+import std/[tables, intsets]
 
-import pkg/metrics
-export inc, set
+when defined(ed_embedded):
+  import ed/platform/[embedded, metrics]
+  export metrics.inc, metrics.set
+else:
+  import std/locks
+  import pkg/metrics
+  export inc, set
 
 import ed/types {.all.}
 
@@ -23,7 +28,7 @@ type_registry_lock.init_lock
 
 template with_lock*(body: untyped) =
   {.gcsafe.}:
-    locks.with_lock(type_registry_lock):
+    with_lock(type_registry_lock):
       body
 
 declare_public_gauge pressure_gauge,

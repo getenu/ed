@@ -1,4 +1,5 @@
-import std/[importutils, tables, sets, sequtils, intsets, locks, sugar]
+import std/[importutils, tables, sets, sequtils, intsets, sugar]
+when not defined(ed_embedded): import std/locks
 import
   ed/
     [core, components/type_registry, zens/contexts, zens/private, types {.all.}]

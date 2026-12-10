@@ -35,8 +35,10 @@ template `?`*[T](self: HashSet[T]): bool =
 
 # Sequential ids can make debugging easier in some cases, especially when
 # diffing logs between runs. Ids will be unique across threads but not across 
-# processes, so ensure this is only enabled for a single client.
-when defined(zen_sequential_ids):
+# processes, so ensure this is only enabled for a single client. Embedded
+# builds always use them: one process, no network, and no OS randomness for
+# nanoid.
+when defined(zen_sequential_ids) or defined(ed_embedded):
   import std/atomics
   var id_counter: Atomic[int]
   id_counter.store(0)

@@ -4,14 +4,23 @@
 ## Import this (or `ed`) instead of std/times when you mean elapsed time:
 ## `now()` is a monotonic instant, and the unit helpers below all return
 ## std Duration.
-import std/monotimes
-import std/times except seconds, milliseconds, minutes, now
+when defined(ed_embedded):
+  import ed/platform/embedded
+  export
+    embedded.Duration, embedded.MonoTime, embedded.DurationZero,
+    embedded.init_duration, embedded.in_seconds, embedded.in_milliseconds,
+    embedded.get_mono_time, embedded.`+`, embedded.`-`, embedded.`+=`,
+    embedded.`-=`, embedded.`<`, embedded.`<=`, embedded.`==`, embedded.`$`,
+    embedded.high, embedded.low, embedded.ticks
+else:
+  import std/monotimes
+  import std/times except seconds, milliseconds, minutes, now
 
-export monotimes
-export
-  times.Duration, times.DurationZero, times.init_duration, times.in_seconds,
-  times.in_milliseconds, times.`+`, times.`-`, times.`+=`, times.`-=`,
-  times.`<`, times.`<=`, times.`==`, times.`$`
+  export monotimes
+  export
+    times.Duration, times.DurationZero, times.init_duration, times.in_seconds,
+    times.in_milliseconds, times.`+`, times.`-`, times.`+=`, times.`-=`,
+    times.`<`, times.`<=`, times.`==`, times.`$`
 
 template now*(): MonoTime =
   get_mono_time()

@@ -7,10 +7,11 @@
 
 import
   std/[
-    importutils, tables, sets, sequtils, algorithm, intsets, locks, math, times,
-    strutils, macros, os, heapqueue,
+    importutils, tables, sets, sequtils, algorithm, intsets, math, strutils,
+    macros, heapqueue,
   ]
-import pkg/threading/channels {.all.}
+when not defined(ed_embedded): import std/[locks, times, os]
+when not defined(ed_embedded): import pkg/threading/channels {.all.}
 import pkg/flatty
 import ed/[core, types {.all.}], ed/zens/[contexts, private, initializers {.all.}]
 from ed/zens/operations import destroy
@@ -288,7 +289,7 @@ proc subscribe*(
     # yield once we've gone a while with no traffic -- the peer is gone and we're
     # just waiting out the timeout.
     elif epoch_time() - last_progress > 0.2:
-      sleep 1
+      when not defined(ed_embedded): sleep 1
 
   # Create bidirectional subscription BEFORE processing messages so mappings get registered
   var bi_sub: Subscription = nil

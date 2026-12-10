@@ -5,5 +5,11 @@
 ## (format -> log -> {snapshot, restore}); this facade re-exports the public
 ## API. Import `ed/components/store`.
 
-import ./store/[format, log, snapshot, restore]
-export format, log, snapshot, restore
+when defined(ed_embedded):
+  # No filesystem: log/snapshot are inert stubs, and there's nothing to open
+  # or restore.
+  import ./store/[log, snapshot]
+  export log, snapshot
+else:
+  import ./store/[format, log, snapshot, restore]
+  export format, log, snapshot, restore

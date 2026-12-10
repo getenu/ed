@@ -1,4 +1,5 @@
-import std/[typetraits, macros, macrocache, monotimes, times]
+import std/[typetraits, macros, macrocache]
+when not defined(ed_embedded): import std/[monotimes, times]
 import ed/[core, components/private/tracking]
 import ed/components/private/global_state
 import ed/types {.all.}, ed/zens/[operations, contexts, private]

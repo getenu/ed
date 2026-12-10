@@ -1,5 +1,6 @@
-import std/[net, tables, times, options, sugar, math, sets, isolation]
-import pkg/threading/channels {.all.}
+import std/[tables, options, sugar, math, sets, isolation]
+when not defined(ed_embedded): import std/[net, times]
+when not defined(ed_embedded): import pkg/threading/channels {.all.}
 
 import
   ed/[
@@ -202,16 +203,18 @@ proc `[]`*(self: EdContext, id: string): ref EdBase =
     self.materialize(self, id)
   result = self.resolve_proxy(self.objects[id])
 
-proc len*(self: Chan): int =
-  private_access Chan
-  private_access ChannelObj
-  result = self.d[].slots
+when not defined(ed_embedded):
+  # (platform/embedded's Chan has its own.)
+  proc len*(self: Chan): int =
+    private_access Chan
+    private_access ChannelObj
+    result = self.d[].slots
 
-proc remaining*(self: Chan): int =
-  result = self.len - self.peek
+  proc remaining*(self: Chan): int =
+    result = self.len - self.peek
 
-proc full*(self: Chan): bool =
-  self.remaining == 0
+  proc full*(self: Chan): bool =
+    self.remaining == 0
 
 proc pressure*(self: EdContext): float =
   privileged

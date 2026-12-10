@@ -1,6 +1,8 @@
 import ed/[deps]
 from ed/utils/misc import tid
-import pkg/[serialization, json_serialization]
+when not defined(ed_embedded):
+  # JSON writers for chronicles' structured logs (off on embedded).
+  import pkg/[serialization, json_serialization]
 
 template ed_ignore*() {.pragma.}
   ## Mark a field to be ignored during `Ed` serialization.
@@ -928,14 +930,15 @@ proc to_flatty*(s: var string, x: EdContext) =
 proc from_flatty*(s: string, i: var int, x: var EdContext) =
   discard
 
-proc write_value*[T](w: var JsonWriter, self: set[T]) =
-  write_value(w, self.to_seq)
+when not defined(ed_embedded):
+  proc write_value*[T](w: var JsonWriter, self: set[T]) =
+    write_value(w, self.to_seq)
 
-proc write_value*(w: var JsonWriter, self: EdContext) =
-  write_value(w, self.id)
+  proc write_value*(w: var JsonWriter, self: EdContext) =
+    write_value(w, self.id)
 
-proc write_value*(w: var JsonWriter, self: Subscription) =
-  write_value(w, (ctx_id: self.ctx_id, kind: self.kind))
+  proc write_value*(w: var JsonWriter, self: Subscription) =
+    write_value(w, (ctx_id: self.ctx_id, kind: self.kind))
 
 # Custom flatty serializers for Message to skip source_set (internal use only)
 proc to_flatty*(s: var string, msg: Message) =

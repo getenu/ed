@@ -5,10 +5,10 @@
 
 import
   std/[
-    importutils, isolation, tables, sets, intsets, locks, times, strutils,
-    macros, heapqueue,
+    importutils, isolation, tables, sets, intsets, strutils, macros, heapqueue,
   ]
-import pkg/threading/channels {.all.}
+when not defined(ed_embedded): import std/[locks, times]
+when not defined(ed_embedded): import pkg/threading/channels {.all.}
 import pkg/[flatty, supersnappy]
 import ed/[core, types {.all.}], ed/zens/[contexts, private, initializers {.all.}]
 import ed/components/private/global_state

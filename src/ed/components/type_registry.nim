@@ -1,4 +1,5 @@
-import std/[locks, intsets, macros, typetraits, strutils]
+import std/[intsets, macros, typetraits, strutils]
+when not defined(ed_embedded): import std/locks
 import std/macrocache except value
 import ed/core
 import ed/[types {.all.}, zens/contexts, zens/private]

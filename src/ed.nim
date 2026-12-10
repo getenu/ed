@@ -17,11 +17,21 @@
 ## name.value = "World"
 ## ```
 
-import std/[monotimes]
-export monotimes
+when not defined(ed_embedded):
+  import std/[monotimes]
+  export monotimes
 
-import pkg/[threading/channels, flatty]
-export channels, flatty
+when defined(ed_embedded):
+  import pkg/flatty
+  export flatty
+  # The app installs its clock, cross-core critical section and entropy.
+  import ed/platform/embedded
+  export
+    EdClock, EdCritical, EdEntropy, set_ed_clock, set_ed_critical,
+    set_ed_entropy
+else:
+  import pkg/[threading/channels, flatty]
+  export channels, flatty
 
 import ed/[types, zens, components, utils, lifecycle]
 # The core container type and its helpers stay internal: apps name containers
@@ -29,8 +39,10 @@ import ed/[types, zens, components, utils, lifecycle]
 export types except EdContainer, ed_core, as_ed
 export zens, components, utils, lifecycle
 
-import ed/client
-export client
+when not defined(ed_embedded):
+  # The network client (reconnecting remote subscribe). No network on embedded.
+  import ed/client
+  export client
 
 import ed/objects
 export objects

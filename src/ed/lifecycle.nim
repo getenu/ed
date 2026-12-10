@@ -6,7 +6,8 @@
 ## record the death into the globals `types` holds, and the draining/cleanup
 ## logic lives here.
 
-import std/[tables, sets, atomics, random, sysrand, sequtils]
+import std/[tables, sets, atomics, sequtils]
+when not defined(ed_embedded): import std/[random, sysrand]
 import ed/[core, types {.all.}]
 import ed/zens/private
 import ed/utils/logging
@@ -263,6 +264,19 @@ template own*[T: EdRef](self: T, body: untyped) =
 
 # --- Incarnations and destroy listeners --------------------------------------
 
+when defined(ed_embedded):
+  # std/random needs OS randomness (sysrand); splitmix64 seeded from the app's
+  # entropy hook is plenty for telling incarnations apart.
+  type Rand = object
+    s: uint64
+  proc init_rand(seed: int64): Rand = Rand(s: uint64(seed))
+  proc next(r: var Rand): uint64 =
+    r.s += 0x9E37_79B9_7F4A_7C15'u64
+    var z = r.s
+    z = (z xor (z shr 30)) * 0xBF58_476D_1CE4_E5B9'u64
+    z = (z xor (z shr 27)) * 0x94D0_49BB_1331_11EB'u64
+    z xor (z shr 31)
+
 var incarnation_rand {.threadvar.}: Rand
 var incarnation_rand_ready {.threadvar.}: bool
 
@@ -272,10 +286,13 @@ proc ensure_incarnation*(self: EdRef) =
   ## leaves without one.
   if self.incarnation == 0:
     if not incarnation_rand_ready:
-      var seed: array[8, byte]
-      if not urandom(seed):
-        raise OSError.new_exception("no system randomness for ed incarnations")
-      incarnation_rand = init_rand(cast[int64](seed))
+      when defined(ed_embedded):
+        incarnation_rand = init_rand(cast[int64](ed_entropy()))
+      else:
+        var seed: array[8, byte]
+        if not urandom(seed):
+          raise OSError.new_exception("no system randomness for ed incarnations")
+        incarnation_rand = init_rand(cast[int64](seed))
       incarnation_rand_ready = true
     while self.incarnation == 0:
       self.incarnation = cast[int64](incarnation_rand.next)
