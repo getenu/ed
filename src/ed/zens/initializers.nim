@@ -115,7 +115,7 @@ proc materialize_received*[T, O](
         `value=`(item, value, op_ctx = op_ctx)
         ctx.filling = prev_filling # restore (not unconditionally false)
         ctx.set_body_bytes(item.body, bin.len) # evictor accounting
-        if was_placeholder:
+        if ed_partial and was_placeholder:
           relay_fill(item, op_ctx)
     else:
       let existed = id in ctx
@@ -141,7 +141,7 @@ proc materialize_received*[T, O](
         `value=`(item, value, op_ctx = op_ctx)
         ctx.filling = prev_filling # restore (not unconditionally false)
         ctx.set_body_bytes(item.body, bin.len) # evictor accounting
-        if was_placeholder:
+        if ed_partial and was_placeholder:
           relay_fill(item, op_ctx)
       ctx.value_initializers.add(initializer)
   elif id notin ctx:
@@ -283,7 +283,7 @@ proc make_body_ops[T, O](): BodyOps =
     if broadcast:
       for sub in ctx.subscribers:
         if sub.ctx_id notin op_ctx.source and
-            not (sub.partial and create_msg.object_id notin sub.interest):
+            not (ed_partial and sub.partial and create_msg.object_id notin sub.interest):
           ctx.send_msg(sub)
     ctx.tick_reactor
 
@@ -452,70 +452,72 @@ proc make_body_ops[T, O](): BodyOps =
     else:
       fail "Can't handle message " & $msg.kind
 
-  result.publish_key = proc(
-      body: ref EdBodyBase, key_bin: string
-  ): tuple[found: bool, msg: Message, nested: seq[string]] {.gcsafe.} =
-    # Per-key fetch: build the ADD op for one entry so a partial subscriber can
-    # pull it without the whole table. `nested` carries the ids of Ed
-    # containers inside the value (a chunk's delta seq) so the caller can
-    # publish them ahead of the entry -- per-key deep. Only meaningful for
-    # table containers.
-    when O is Pair:
-      let self = Ed[T](body.ctx.resolve_proxy(body))
-      type K = generic_params(O.default.type).get(0)
-      {.gcsafe.}:
-        let key = key_bin.from_flatty(K, self.ctx)
-      if key in self.tracked:
-        let pair = O(key: key, value: self.tracked[key])
-        var nested: seq[string]
-        when pair.value is Ed:
-          if ?pair.value:
-            nested.add pair.value.id
-        elif pair.value is ref:
-          if ?pair.value:
-            for _, field in pair.value[].field_pairs:
-              when field is Ed:
-                if ?field:
-                  nested.add field.id
-        let change = Change[O](changes: {ADDED}, item: pair)
-        result = (
-          found: true,
-          msg: self.build_message(self, change, self.id, ""),
-          nested: nested,
-        )
-    else:
-      discard
+  when ed_partial:
+    result.publish_key = proc(
+        body: ref EdBodyBase, key_bin: string
+    ): tuple[found: bool, msg: Message, nested: seq[string]] {.gcsafe.} =
+      # Per-key fetch: build the ADD op for one entry so a partial subscriber can
+      # pull it without the whole table. `nested` carries the ids of Ed
+      # containers inside the value (a chunk's delta seq) so the caller can
+      # publish them ahead of the entry -- per-key deep. Only meaningful for
+      # table containers.
+      when O is Pair:
+        let self = Ed[T](body.ctx.resolve_proxy(body))
+        type K = generic_params(O.default.type).get(0)
+        {.gcsafe.}:
+          let key = key_bin.from_flatty(K, self.ctx)
+        if key in self.tracked:
+          let pair = O(key: key, value: self.tracked[key])
+          var nested: seq[string]
+          when pair.value is Ed:
+            if ?pair.value:
+              nested.add pair.value.id
+          elif pair.value is ref:
+            if ?pair.value:
+              for _, field in pair.value[].field_pairs:
+                when field is Ed:
+                  if ?field:
+                    nested.add field.id
+          let change = Change[O](changes: {ADDED}, item: pair)
+          result = (
+            found: true,
+            msg: self.build_message(self, change, self.id, ""),
+            nested: nested,
+          )
+      else:
+        discard
 
-  result.evict_key = proc(
-      body: ref EdBodyBase, key_bin: string
-  ): tuple[found: bool, nested: seq[string]] {.gcsafe.} =
-    # Per-key eviction: drop the entry locally (REMOVED callbacks fire so
-    # watchers un-render; nothing publishes -- the authority keeps the data) and
-    # report nested Ed containers so the caller can shed them. The local half
-    # of `release` and the receiving half of an eviction notice.
-    when O is Pair:
-      let self = Ed[T](body.ctx.resolve_proxy(body))
-      type K = generic_params(O.default.type).get(0)
-      {.gcsafe.}:
-        let key = key_bin.from_flatty(K, self.ctx)
-      if key in self.tracked:
-        let pair = O(key: key, value: self.tracked[key])
-        var nested: seq[string]
-        when pair.value is Ed:
-          if ?pair.value:
-            nested.add pair.value.id
-        elif pair.value is ref:
-          if ?pair.value:
-            for _, field in pair.value[].field_pairs:
-              when field is Ed:
-                if ?field:
-                  nested.add field.id
-        self.tracked.del key
-        body.ctx.forget_key_bytes(body, key_bin) # shrink used_bytes on evict
-        self.trigger_callbacks(@[Change[O](changes: {REMOVED}, item: pair)])
-        result = (found: true, nested: nested)
-    else:
-      discard
+  when ed_partial:
+    result.evict_key = proc(
+        body: ref EdBodyBase, key_bin: string
+    ): tuple[found: bool, nested: seq[string]] {.gcsafe.} =
+      # Per-key eviction: drop the entry locally (REMOVED callbacks fire so
+      # watchers un-render; nothing publishes -- the authority keeps the data) and
+      # report nested Ed containers so the caller can shed them. The local half
+      # of `release` and the receiving half of an eviction notice.
+      when O is Pair:
+        let self = Ed[T](body.ctx.resolve_proxy(body))
+        type K = generic_params(O.default.type).get(0)
+        {.gcsafe.}:
+          let key = key_bin.from_flatty(K, self.ctx)
+        if key in self.tracked:
+          let pair = O(key: key, value: self.tracked[key])
+          var nested: seq[string]
+          when pair.value is Ed:
+            if ?pair.value:
+              nested.add pair.value.id
+          elif pair.value is ref:
+            if ?pair.value:
+              for _, field in pair.value[].field_pairs:
+                when field is Ed:
+                  if ?field:
+                    nested.add field.id
+          self.tracked.del key
+          body.ctx.forget_key_bytes(body, key_bin) # shrink used_bytes on evict
+          self.trigger_callbacks(@[Change[O](changes: {REMOVED}, item: pair)])
+          result = (found: true, nested: nested)
+      else:
+        discard
 
 proc body_ops[T, O](): ptr BodyOps =
   ## The type's one shared table. A `{.global.}` is filled at module init,

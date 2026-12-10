@@ -48,11 +48,11 @@ proc fanout(
       continue
     if sub.kind == LOCAL:
       self.send(sub, msg, op_ctx, flags)
-    elif sub.kind == REMOTE and SYNC_REMOTE in flags:
+    elif ed_network and sub.kind == REMOTE and SYNC_REMOTE in flags:
       if body.len == 0:
         body = remote_body(msg, no_overwrite = false)
       self.send_remote(sub, source, body)
-    elif sub.kind == REMOTE and SYNC_ALL_NO_OVERWRITE in flags:
+    elif ed_network and sub.kind == REMOTE and SYNC_ALL_NO_OVERWRITE in flags:
       if body_no_overwrite.len == 0:
         body_no_overwrite = remote_body(msg, no_overwrite = true)
       self.send_remote(sub, source, body_no_overwrite)
@@ -280,26 +280,27 @@ proc publish_changes*[T](
       # (each sub's key set differs) and sent unordered (lsn 0), matching
       # per-key pulls. The canonical fanout below skips these subs -- the
       # object isn't in their `interest`.
-      for sub in self.ctx.subscribers:
-        if sub.partial and id notin sub.interest and
-            id in sub.key_interest and sub.ctx_id notin op_ctx.source:
-          for msg in msgs.mitems:
-            if msg.key_bin.len > 0 and msg.key_bin in sub.key_interest[id]:
-              if sub.capabilities.len > 0 and msg.type_id notin sub.capabilities:
-                continue
-              if msg.kind == ASSIGN and msg.change_object_id.len > 0 and
-                  msg.change_object_id in self.ctx and
-                  msg.change_object_id notin sub.interest:
-                # Ed-valued entry (a chunk's delta seq): send the nested
-                # container ahead of the ADD so the receiver links it, and
-                # follow it so its future ops stream. RELEASE sheds it.
-                sub.interest.incl msg.change_object_id
-                self.ctx.objects[msg.change_object_id].publish_create(sub)
-              var keyed = msg
-              keyed.origin = out_origin
-              keyed.op_id = out_op_id
-              keyed.base_lsn = out_base
-              self.ctx.send(sub, keyed, op_ctx, self.flags)
+      when ed_partial:
+        for sub in self.ctx.subscribers:
+          if sub.partial and id notin sub.interest and
+              id in sub.key_interest and sub.ctx_id notin op_ctx.source:
+            for msg in msgs.mitems:
+              if msg.key_bin.len > 0 and msg.key_bin in sub.key_interest[id]:
+                if sub.capabilities.len > 0 and msg.type_id notin sub.capabilities:
+                  continue
+                if msg.kind == ASSIGN and msg.change_object_id.len > 0 and
+                    msg.change_object_id in self.ctx and
+                    msg.change_object_id notin sub.interest:
+                  # Ed-valued entry (a chunk's delta seq): send the nested
+                  # container ahead of the ADD so the receiver links it, and
+                  # follow it so its future ops stream. RELEASE sheds it.
+                  sub.interest.incl msg.change_object_id
+                  self.ctx.objects[msg.change_object_id].publish_create(sub)
+                var keyed = msg
+                keyed.origin = out_origin
+                keyed.op_id = out_op_id
+                keyed.base_lsn = out_base
+                self.ctx.send(sub, keyed, op_ctx, self.flags)
 
       when O is T:
         if REJECT_STALE in self.flags:
@@ -339,7 +340,7 @@ proc publish_changes*[T](
       # fans out, and an op is never visible to peers in an order the log
       # doesn't have. (The per-key sends above are per-subscriber lsn-0
       # duplicates of these packed ops -- they must not be captured.)
-      if self.ctx.logs_ops:
+      if ed_store and self.ctx.logs_ops:
         for msg in msgs:
           self.ctx.store.append(msg, self.ctx.epoch, self.flags)
 
@@ -358,5 +359,6 @@ proc publish_changes*[T](
         for msg in msgs:
           self.ctx.fanout(msg, op_ctx, self.flags, targets)
 
-    self.ctx.tick_reactor
+    when ed_network:
+      self.ctx.tick_reactor
 

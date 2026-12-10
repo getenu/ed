@@ -1,3 +1,6 @@
+import ed/features
+export features
+
 when defined(ed_embedded):
   # Bare metal: platform/embedded stands in for times/monotimes, locks and
   # threading/channels, and platform/netty for the network (see those files).

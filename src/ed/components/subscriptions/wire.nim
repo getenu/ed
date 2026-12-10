@@ -288,7 +288,7 @@ proc send*(
     msg.obj = ""
     sub.send_or_buffer(msg, self.buffer)
     sent_message_counter.inc(label_values = [self.metrics_label])
-  elif sub.kind == REMOTE and SYNC_REMOTE in flags:
+  elif ed_network and sub.kind == REMOTE and SYNC_REMOTE in flags:
     when defined(ed_debug_messages):
       inc self.messages_sent
       inc self.messages_sent_by_kind[msg.kind]
@@ -304,7 +304,7 @@ proc send*(
           self.obj_bytes_by_type[msg.type_id] = 0
         self.obj_bytes_by_type[msg.type_id] += msg.obj.len
     self.send_remote(sub, source, remote_body(msg, no_overwrite = false))
-  elif sub.kind == REMOTE and SYNC_ALL_NO_OVERWRITE in flags:
+  elif ed_network and sub.kind == REMOTE and SYNC_ALL_NO_OVERWRITE in flags:
     when defined(ed_debug_messages):
       inc self.messages_sent
       inc self.messages_sent_by_kind[msg.kind]

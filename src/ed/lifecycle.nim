@@ -25,7 +25,7 @@ const DEFAULT_MEM_LIMIT* = 16 * 1024 * 1024
 proc evicts*(self: EdContext): bool {.inline.} =
   ## Reclaims memory under pressure: a partial replica with a finite limit. A
   ## full clone / authority, and an `Unbounded` limit, never evict.
-  self.sync_mode != FULL and self.mem_limit < Unbounded
+  ed_partial and self.sync_mode != FULL and self.mem_limit < Unbounded
 
 proc has_budget*(self: EdContext): bool {.inline.} =
   ## Tracks per-body bytes against a finite cap. No-cache (0) and `Unbounded`

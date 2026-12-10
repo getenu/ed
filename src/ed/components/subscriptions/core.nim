@@ -43,14 +43,14 @@ proc add_subscriber*(
   debug "adding subscriber", sub
   self.subscribers.add sub
   for id in self.objects.keys.to_seq.reversed:
-    if sub.partial and id notin sub.interest:
+    if ed_partial and sub.partial and id notin sub.interest:
       continue  # partial subscriber: only push objects it's interested in
     if id notin remote_objects or push_all:
       debug "sending object on subscribe",
         from_ctx = self.id, to_ctx = sub.ctx_id, ed_id = id
 
       let zen = self.objects[id]
-      if sub.partial and sub.deep and OWNS_MEMBERS in zen.flags:
+      if ed_partial and sub.partial and sub.deep and OWNS_MEMBERS in zen.flags:
         # Push the members' closures before the collection itself, so the
         # subscriber's parse links member fields to real containers (no husks).
         # Members are indexed under the collection's owner -- or under the
@@ -151,7 +151,8 @@ proc subscribe*(
   privileged
   let partial = mode != FULL
   debug "local subscribe", ctx = self.id
-  self.materialize = materialize_impl # enable materialize-on-access
+  when ed_partial:
+    self.materialize = materialize_impl # enable materialize-on-access
   if upstream:
     self.upstream_ctx_ids.incl ctx.id
     if self.leader_id == "":
@@ -205,7 +206,8 @@ proc subscribe*(
   let partial = mode != FULL
 
   debug "remote subscribe", address
-  self.materialize = materialize_impl # enable materialize-on-access
+  when ed_partial:
+    self.materialize = materialize_impl # enable materialize-on-access
   if partial:
     self.sync_mode = mode
   if not ?self.reactor:
@@ -407,44 +409,45 @@ proc handle_create(self: EdContext, msg: Message, source: HashSet[string]) =
     self.owned_by.mget_or_put(msg.owner_id, init_hash_set[string]()).incl(
       msg.object_id
     )
-  # Interest tiering (Option 2): a body materialized from an upstream CREATE
-  # is one we follow -- mark it live-up so the sweep reconciles its tier as it
-  # goes live/cache here. Only on an evicting partial replica with an upstream.
-  if self.evicts and self.upstream_ctx_ids.len > 0 and
-      msg.object_id in self.objects and self.objects[msg.object_id] != nil:
-    if self.objects[msg.object_id].up_tier == 0:
-      self.objects[msg.object_id].up_tier = up_live
-  # Resolve fetch handles: the object itself and -- for a deep fetch of an
-  # *owner* id -- the owner its containers point back to (the owner has no
-  # container of its own, so its handle resolves via the arriving closure).
-  if msg.object_id in self.fetches:
-    let pending_fetch = self.fetches[msg.object_id]
-    pending_fetch.state = Found
-    if msg.object_id in self.objects and ?self.objects[msg.object_id]:
-      pending_fetch.obj = self.resolve_proxy(self.objects[msg.object_id])
-    self.fetches.del(msg.object_id)
-  if msg.owner_id.len > 0 and msg.owner_id in self.fetches:
-    self.fetches[msg.owner_id].state = Found
-    self.fetches.del(msg.owner_id)
-  # Serve chained wants (see forward_request): whoever asked while we didn't
-  # have it. Deep wants serve the closure -- its CREATEs precede this one
-  # (deepest-first publish); owner-only ids resolve via msg.owner_id.
-  template serve_obj_wants(id: string) =
-    if id in self.pending_obj_wants:
-      let wants = self.pending_obj_wants[id]
-      self.pending_obj_wants.del(id)
-      for want in wants:
-        want.sub.interest.incl id
-        if want.deep:
-          discard self.publish_closure(want.sub, id)
-        elif id in self.objects and ?self.objects[id]:
-          self.objects[id].publish_create(want.sub)
+  when ed_partial:
+    # Interest tiering (Option 2): a body materialized from an upstream CREATE
+    # is one we follow -- mark it live-up so the sweep reconciles its tier as it
+    # goes live/cache here. Only on an evicting partial replica with an upstream.
+    if self.evicts and self.upstream_ctx_ids.len > 0 and
+        msg.object_id in self.objects and self.objects[msg.object_id] != nil:
+      if self.objects[msg.object_id].up_tier == 0:
+        self.objects[msg.object_id].up_tier = up_live
+    # Resolve fetch handles: the object itself and -- for a deep fetch of an
+    # *owner* id -- the owner its containers point back to (the owner has no
+    # container of its own, so its handle resolves via the arriving closure).
+    if msg.object_id in self.fetches:
+      let pending_fetch = self.fetches[msg.object_id]
+      pending_fetch.state = Found
+      if msg.object_id in self.objects and ?self.objects[msg.object_id]:
+        pending_fetch.obj = self.resolve_proxy(self.objects[msg.object_id])
+      self.fetches.del(msg.object_id)
+    if msg.owner_id.len > 0 and msg.owner_id in self.fetches:
+      self.fetches[msg.owner_id].state = Found
+      self.fetches.del(msg.owner_id)
+    # Serve chained wants (see forward_request): whoever asked while we didn't
+    # have it. Deep wants serve the closure -- its CREATEs precede this one
+    # (deepest-first publish); owner-only ids resolve via msg.owner_id.
+    template serve_obj_wants(id: string) =
+      if id in self.pending_obj_wants:
+        let wants = self.pending_obj_wants[id]
+        self.pending_obj_wants.del(id)
+        for want in wants:
+          want.sub.interest.incl id
+          if want.deep:
+            discard self.publish_closure(want.sub, id)
+          elif id in self.objects and ?self.objects[id]:
+            self.objects[id].publish_create(want.sub)
 
-  serve_obj_wants(msg.object_id)
-  if msg.owner_id.len > 0:
-    serve_obj_wants(msg.owner_id)
-  # A fill can bring table entries chained key-waiters are waiting on.
-  self.serve_key_wants(msg.object_id)
+    serve_obj_wants(msg.object_id)
+    if msg.owner_id.len > 0:
+      serve_obj_wants(msg.owner_id)
+    # A fill can bring table entries chained key-waiters are waiting on.
+    self.serve_key_wants(msg.object_id)
   # The creator is interested in its own object: make sure its canonical ops
   # flow back. Matters for partial subscribers; a no-op for full ones.
   for s in self.subscribers:
@@ -821,7 +824,8 @@ proc handle_op(self: EdContext, msg: Message, source: HashSet[string]) =
   if msg.lsn > self.applied_lsn:
     self.applied_lsn = msg.lsn
   # Ops (table ADDs) may have brought entries chained key-waiters want.
-  self.serve_key_wants(msg.object_id)
+  when ed_partial:
+    self.serve_key_wants(msg.object_id)
 
 proc handle_ref_destroy(self: EdContext, msg: Message, source: HashSet[string]) =
   ## Destroy our copy of a registered ref destroyed elsewhere -- if we hold that
@@ -871,7 +875,7 @@ proc process_message(
     if msg.source_set.len > 0:
       # Local message - source_set is already populated
       msg.source_set
-    elif sub != nil:
+    elif ed_network and sub != nil:
       # Remote message - decode from short IDs
       sub.decode_source(msg.source)
     else:
@@ -952,15 +956,15 @@ proc process_message(
     self.handle_packed(msg, sub)
   elif msg.kind == CREATE:
     self.handle_create(msg, source)
-  elif msg.kind == NOT_FOUND:
+  elif ed_partial and msg.kind == NOT_FOUND:
     self.handle_not_found(msg)
-  elif msg.kind == RELEASE and msg.obj.len == 0:
+  elif ed_partial and msg.kind == RELEASE and msg.obj.len == 0:
     self.handle_release_object(msg, source)
-  elif msg.kind == INTEREST:
+  elif ed_partial and msg.kind == INTEREST:
     self.handle_interest(msg, source)
-  elif msg.kind == RELEASE:
+  elif ed_partial and msg.kind == RELEASE:
     self.handle_release_keys(msg, source)
-  elif msg.kind == REQUEST:
+  elif ed_partial and msg.kind == REQUEST:
     self.handle_request(msg, source)
   elif msg.kind == UNSUBSCRIBE:
     self.handle_unsubscribe(source)
@@ -1192,7 +1196,8 @@ proc tick*(
   )
 
   # Always try to send keepalives when booping
-  self.tick_keepalives()
+  when ed_network:
+    self.tick_keepalives()
 
   var msg: Message
   # `unsubscribed` is NOT cleared here: it accumulates until the consumer
@@ -1216,9 +1221,10 @@ proc tick*(
 
   self.send_progress
   self.flush_buffers
-  self.flush_key_requests # send this frame's batched per-key fetches
-  self.flush_key_releases # ...and its batched per-key releases (paging out)
-  self.evict_sweep        # reclaim dormant/over-budget bodies (partial replicas)
+  when ed_partial:
+    self.flush_key_requests # send this frame's batched per-key fetches
+    self.flush_key_releases # ...and its batched per-key releases (paging out)
+    self.evict_sweep        # reclaim dormant/over-budget bodies (partial replicas)
 
   # Replay whatever a silent (blocking) materialize deferred -- at this tick
   # boundary, before new traffic: first the messages it buffered (apply + fire
@@ -1260,7 +1266,7 @@ proc tick*(
             self.process_message(m)
           inc count
 
-    if ?self.reactor:
+    if ed_network and ?self.reactor:
       if poll:
         self.tick_reactor
 

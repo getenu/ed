@@ -133,6 +133,8 @@ proc init*(
 
   result.chan = new_chan[Message](elements = chan_size)
   if ?listen_address:
+    when not ed_network:
+      raise_assert "ed: built without network (-d:ed_no_network)"
     var listen_address = listen_address
     let parts = listen_address.split(":")
     do_assert parts.len in [1, 2],
@@ -234,9 +236,9 @@ template harvest_reactor(self: EdContext) =
     self.bytes_received += msg.data.len
   self.remote_messages &= self.reactor.messages
 
-proc tick_reactor*(self: EdContext) =
+proc tick_reactor*(self: EdContext) {.inline.} =
   privileged
-  if ?self.reactor:
+  if ed_network and ?self.reactor:
     self.reactor.tick
     self.harvest_reactor
 
@@ -247,7 +249,7 @@ proc tick_keepalives*(self: EdContext) {.gcsafe.} =
   ## Call this after long operations (file I/O, etc.) to prevent connection timeouts.
   const keepalive_interval = 3.0  ## Seconds between keepalive pings / pumps
 
-  if not ?self.reactor:
+  if not ed_network or not ?self.reactor:
     return
 
   let now = epoch_time()
