@@ -1,4 +1,4 @@
-version = "0.39.1"
+version = "0.39.2"
 author = "Scott Wadden"
 description = "Nothing for now"
 license = "MIT"
