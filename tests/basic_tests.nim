@@ -44,6 +44,7 @@ proc run*() =
   template local(body) =
     block local:
       debug "local run"
+      let previous_ctx = Ed.thread_ctx
       var
         ctx1 {.inject.} = EdContext.init(id = "ctx1", blocking_recv = true)
         ctx2 {.inject.} = EdContext.init(id = "ctx2", blocking_recv = true)
@@ -54,9 +55,14 @@ proc run*() =
 
       body
 
+      ctx1.destroy
+      ctx2.destroy
+      Ed.thread_ctx = previous_ctx
+
   template remote(body) =
     block remote:
       debug "remote run"
+      let previous_ctx = Ed.thread_ctx
       const recv_duration = init_duration(milliseconds = 10)
       let host = free_addr()
       var
@@ -80,8 +86,9 @@ proc run*() =
 
       body
 
-      ctx1.close
-      ctx2.close
+      ctx1.destroy
+      ctx2.destroy
+      Ed.thread_ctx = previous_ctx
 
   template local_and_remote(body) =
     local(body)
@@ -624,6 +631,7 @@ proc run*() =
       ctx3.tick
       Ed.thread_ctx = ctx1
       check ctx1.len == ctx2.len and ctx1.len == ctx3.len
+      ctx3.destroy
 
   test "delete":
     local_and_remote:

@@ -31,7 +31,7 @@ proc start_worker(ctx: EdContext) {.thread.} =
 
 proc run*() =
   test "basic":
-    Ed.thread_ctx.clear
+    Ed.thread_ctx.destroy
     Ed.thread_ctx = EdContext.init(id = "main")
     let host = free_addr()
     var ctx = EdContext.init(id = "worker", listen_address = host)

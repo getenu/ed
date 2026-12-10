@@ -71,6 +71,8 @@ proc run*() =
     # Should not crash or leak memory
     check node_a.b_ref.value == node_b
     check node_b.a_ref.value == node_a
+    # Break it: under --mm:arc nothing else would.
+    node_b.a_ref.value = nil
 
   test "memory pressure handling":
     var ctx = EdContext.init(id = "pressure_ctx")

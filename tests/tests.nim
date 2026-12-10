@@ -1,5 +1,5 @@
 import
-  ed, basic_tests, threading_tests, network_tests, publish_tests,
+  cycle_check, ed, basic_tests, threading_tests, network_tests, publish_tests,
   object_tests, utils_tests, validation_tests, error_handling_tests, memory_tests,
   lsn_tests, client_tests, partial_tests, capability_tests, materialize_tests,
   lifetime_tests, ctx_teardown_tests, wire_hardening_tests,
@@ -28,3 +28,5 @@ seq_positional_tests.run()
 persistence_tests.run()
 layout_tests.run()
 objects_tests.run()
+
+check_cycles()

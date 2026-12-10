@@ -601,6 +601,8 @@ type
     # the swept zids so the context can clear its close_index. Typed work
     # behind an untyped hook (the publish_key pattern).
     sweep_gen*: proc(body: ref EdBodyBase, gen: int): seq[EID] {.gcsafe.}
+    # Drop every callback without firing: the context is going away.
+    drop_callbacks*: proc(body: ref EdBodyBase) {.gcsafe.}
 
   EdBodyBase* = object of RootObj
     ## Registry-side state of a container -- the *body* of the proxy/body split

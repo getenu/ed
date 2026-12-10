@@ -315,7 +315,12 @@ proc destroy*(self: EdContext) =
       discard sub.chan.try_take(iso)
   for id, body in self.objects:
     if ?body:
+      # A callback that captures its own object keeps the body alive through
+      # the proxy, which only a cycle collector would reclaim.
+      if body.ops != nil:
+        body.ops.drop_callbacks(body)
       body.release_closures
+  self.close_index.clear
   self.objects.clear
   self.owned_by.clear
   self.latest_op_id.clear

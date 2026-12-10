@@ -220,6 +220,10 @@ proc make_body_ops[T, O](): BodyOps =
     for zid in result:
       body.changed_callbacks.del(zid)
       body.callback_gens.del(zid)
+  result.drop_callbacks = proc(base: ref EdBodyBase) {.gcsafe.} =
+    let body = EdBody[T, O](base)
+    body.changed_callbacks.clear
+    body.callback_gens.clear
   result.build_create = proc(
       body: ref EdBodyBase, contents: bool
   ): Message {.gcsafe.} =
