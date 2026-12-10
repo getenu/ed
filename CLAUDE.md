@@ -79,6 +79,10 @@ Key dependencies from `model_citizen.nimble`:
 - Reference counting with `CountedRef` for shared objects
 - Automatic cleanup of unused references
 - Object lifecycle management through EdContext
+- No reference cycles, so Ed works under `--mm:arc`. The tests run under ORC
+  with `-d:nimOrcStats` and fail if a test leaves a cycle behind; add
+  `-d:nimOrcLeakDetector` to see where each object was allocated. Tear down
+  contexts with `destroy` (not `clear`/`close`), which drops their callbacks.
 
 ## Usage Patterns
 

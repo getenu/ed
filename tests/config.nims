@@ -15,6 +15,8 @@
 --define:
   "ed_trace"
 --define:
+  "nimOrcStats"
+--define:
   "metrics"
 # --define:"dump_ed_objects"
 
