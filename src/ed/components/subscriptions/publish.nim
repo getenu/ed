@@ -30,7 +30,7 @@ proc fanout(
     source.incl self.id
   var body, body_no_overwrite: string
   for sub in targets:
-    if sub.partial and msg.kind notin {DESTROY, REF_DESTROY} and
+    if ed_partial and sub.partial and msg.kind notin {DESTROY, REF_DESTROY} and
         msg.object_id notin sub.interest:
       # Partial subscriber: only ops for objects it's interested in. DESTROY is
       # exempt, mirroring the capability gate below: a partial replica can hold
@@ -194,6 +194,125 @@ proc pack_messages(msgs: seq[Message]): seq[Message] =
   else:
     result = msgs
 
+proc send_ops(
+    ctx: EdContext,
+    obj: ref EdBodyBase,
+    id: string,
+    flags: set[EdFlags],
+    is_register: bool,
+    msgs: sink seq[Message],
+    op_ctx: OperationContext,
+) =
+  ## The type-independent half of `publish_changes`: stamp, pack, log and fan
+  ## out the ops one change produced. Kept out of the generic so each Ed type
+  ## doesn't carry its own copy.
+  privileged
+  log_defaults("ed publishing")
+  var msgs = msgs
+  # Tag each op with its origin (the original writer) so writers can dedup
+  # their own returned delta ops. Forwards preserve the incoming origin;
+  # original mutations stamp our own id.
+  let out_origin =
+    if op_ctx.origin != "":
+      op_ctx.origin
+    else:
+      ctx.id
+
+  # op id identifies the originating write. Forwards preserve the incoming
+  # one; an original mutation allocates a fresh id and records it as our
+  # latest for this object (used to skip our own superseded echoes).
+  let originating = op_ctx.op_id == 0
+  let out_op_id =
+    if originating: ctx.next_op_id else: op_ctx.op_id
+  let out_base =
+    if originating: ctx.write_base else: op_ctx.base_lsn
+
+  # Per-key interest (LAZY tables): a partial subscriber without
+  # whole-object interest still receives ops for keys it has requested --
+  # including a key that was missing at request time (an empty-space chunk
+  # someone later builds in). Filtered per-sub on the pre-pack messages
+  # (each sub's key set differs) and sent unordered (lsn 0), matching
+  # per-key pulls. The canonical fanout below skips these subs -- the
+  # object isn't in their `interest`.
+  when ed_partial:
+    for sub in ctx.subscribers:
+      if sub.partial and id notin sub.interest and
+          id in sub.key_interest and sub.ctx_id notin op_ctx.source:
+        for msg in msgs.mitems:
+          if msg.key_bin.len > 0 and msg.key_bin in sub.key_interest[id]:
+            if sub.capabilities.len > 0 and msg.type_id notin sub.capabilities:
+              continue
+            if msg.kind == ASSIGN and msg.change_object_id.len > 0 and
+                msg.change_object_id in ctx and
+                msg.change_object_id notin sub.interest:
+              # Ed-valued entry (a chunk's delta seq): send the nested
+              # container ahead of the ADD so the receiver links it, and
+              # follow it so its future ops stream. RELEASE sheds it.
+              sub.interest.incl msg.change_object_id
+              ctx.objects[msg.change_object_id].publish_create(sub)
+            var keyed = msg
+            keyed.origin = out_origin
+            keyed.op_id = out_op_id
+            keyed.base_lsn = out_base
+            ctx.send(sub, keyed, op_ctx, flags)
+
+  if is_register:
+    if REJECT_STALE in flags:
+      # Packed ops lose their origin and base, so the authority couldn't
+      # check them. One register write is one message; more is a bug.
+      if msgs.len > 1:
+        fail "a REJECT_STALE register write produced " & $msgs.len &
+          " messages; packing it would bypass the check"
+      if originating and not op_ctx.initial and
+          not ctx.authority_known and id notin ctx.unordered_warned:
+        # Nothing orders our writes, so nothing can check them: the flag
+        # does nothing here. Say so once per object. A new object's start
+        # value can't be raced (nothing else has it yet), so it doesn't
+        # count: enu's client creates its player before connecting.
+        ctx.unordered_warned.incl id
+        error "REJECT_STALE register written with no authority to order it; " &
+          "nothing orders or checks its writes, so replicas can disagree",
+          object_id = id, ctx = ctx.id
+
+  msgs = pack_messages(msgs)
+
+  # Authority stamps each ordered op with its global LSN, once, before
+  # fanout so every subscriber receives the same LSN.
+  for msg in msgs.mitems:
+    msg.origin = out_origin
+    msg.op_id = out_op_id
+    msg.base_lsn = out_base
+    if originating:
+      ctx.latest_op_id[msg.object_id] = out_op_id
+    ctx.stamp_lsn(msg)
+    if ctx.is_authority and msg.kind in {ASSIGN, TOUCH} and
+        not msg.delta:
+      obj.reg_lsn = msg.lsn
+      obj.reg_origin = out_origin
+
+  # Append between stamp and fanout: an op's durable form is exactly what
+  # fans out, and an op is never visible to peers in an order the log
+  # doesn't have. (The per-key sends above are per-subscriber lsn-0
+  # duplicates of these packed ops -- they must not be captured.)
+  if ed_store and ctx.logs_ops:
+    for msg in msgs:
+      ctx.store.append(msg, ctx.epoch, flags)
+
+  if ctx.is_authority:
+    # Canonical ops originate from the authority. Re-origin the source to us
+    # and deliver to ALL subscribers -- including the original writer
+    # (return-to-source) -- so writers learn the canonical order/value and
+    # converge. LSN dedup in process_message keeps this idempotent and
+    # loop-free (receivers won't echo back to us: we're in their source).
+    let canon_ctx = OperationContext.init(source = [ctx.id].to_hash_set)
+    for msg in msgs:
+      ctx.fanout(msg, canon_ctx, flags, ctx.subscribers)
+  else:
+    let targets =
+      ctx.subscribers.filter_it(it.ctx_id notin op_ctx.source)
+    for msg in msgs:
+      ctx.fanout(msg, op_ctx, flags, targets)
+
 proc publish_changes*[T](
     self: Ed[T], changes: seq[Change[T.item_type]], op_ctx: OperationContext
 ) =
@@ -230,7 +349,7 @@ proc publish_changes*[T](
       # target now -- these CREATEs are sent immediately, ahead of the ADD ops
       # fanned out below.
       when O is ref:
-        if OWNS_MEMBERS in self.flags:
+        if ed_partial and OWNS_MEMBERS in self.flags:
           for sub in self.ctx.subscribers:
             if sub.partial and sub.deep and sub.ctx_id notin op_ctx.source and
                 id in sub.interest:
@@ -255,109 +374,7 @@ proc publish_changes*[T](
               ""
           msgs.add obj.ops.build_message(obj, change, id, trace)
 
-      # Tag each op with its origin (the original writer) so writers can dedup
-      # their own returned delta ops. Forwards preserve the incoming origin;
-      # original mutations stamp our own id.
-      let out_origin =
-        if op_ctx.origin != "":
-          op_ctx.origin
-        else:
-          self.ctx.id
-
-      # op id identifies the originating write. Forwards preserve the incoming
-      # one; an original mutation allocates a fresh id and records it as our
-      # latest for this object (used to skip our own superseded echoes).
-      let originating = op_ctx.op_id == 0
-      let out_op_id =
-        if originating: self.ctx.next_op_id else: op_ctx.op_id
-      let out_base =
-        if originating: self.ctx.write_base else: op_ctx.base_lsn
-
-      # Per-key interest (LAZY tables): a partial subscriber without
-      # whole-object interest still receives ops for keys it has requested --
-      # including a key that was missing at request time (an empty-space chunk
-      # someone later builds in). Filtered per-sub on the pre-pack messages
-      # (each sub's key set differs) and sent unordered (lsn 0), matching
-      # per-key pulls. The canonical fanout below skips these subs -- the
-      # object isn't in their `interest`.
-      when ed_partial:
-        for sub in self.ctx.subscribers:
-          if sub.partial and id notin sub.interest and
-              id in sub.key_interest and sub.ctx_id notin op_ctx.source:
-            for msg in msgs.mitems:
-              if msg.key_bin.len > 0 and msg.key_bin in sub.key_interest[id]:
-                if sub.capabilities.len > 0 and msg.type_id notin sub.capabilities:
-                  continue
-                if msg.kind == ASSIGN and msg.change_object_id.len > 0 and
-                    msg.change_object_id in self.ctx and
-                    msg.change_object_id notin sub.interest:
-                  # Ed-valued entry (a chunk's delta seq): send the nested
-                  # container ahead of the ADD so the receiver links it, and
-                  # follow it so its future ops stream. RELEASE sheds it.
-                  sub.interest.incl msg.change_object_id
-                  self.ctx.objects[msg.change_object_id].publish_create(sub)
-                var keyed = msg
-                keyed.origin = out_origin
-                keyed.op_id = out_op_id
-                keyed.base_lsn = out_base
-                self.ctx.send(sub, keyed, op_ctx, self.flags)
-
-      when O is T:
-        if REJECT_STALE in self.flags:
-          # Packed ops lose their origin and base, so the authority couldn't
-          # check them. One register write is one message; more is a bug.
-          if msgs.len > 1:
-            fail "a REJECT_STALE register write produced " & $msgs.len &
-              " messages; packing it would bypass the check"
-          if originating and not op_ctx.initial and
-              not self.ctx.authority_known and id notin self.ctx.unordered_warned:
-            # Nothing orders our writes, so nothing can check them: the flag
-            # does nothing here. Say so once per object. A new object's start
-            # value can't be raced (nothing else has it yet), so it doesn't
-            # count: enu's client creates its player before connecting.
-            self.ctx.unordered_warned.incl id
-            error "REJECT_STALE register written with no authority to order it; " &
-              "nothing orders or checks its writes, so replicas can disagree",
-              object_id = id, ctx = self.ctx.id
-
-      msgs = pack_messages(msgs)
-
-      # Authority stamps each ordered op with its global LSN, once, before
-      # fanout so every subscriber receives the same LSN.
-      for msg in msgs.mitems:
-        msg.origin = out_origin
-        msg.op_id = out_op_id
-        msg.base_lsn = out_base
-        if originating:
-          self.ctx.latest_op_id[msg.object_id] = out_op_id
-        self.ctx.stamp_lsn(msg)
-        if self.ctx.is_authority and msg.kind in {ASSIGN, TOUCH} and
-            not msg.delta:
-          obj.reg_lsn = msg.lsn
-          obj.reg_origin = out_origin
-
-      # Append between stamp and fanout: an op's durable form is exactly what
-      # fans out, and an op is never visible to peers in an order the log
-      # doesn't have. (The per-key sends above are per-subscriber lsn-0
-      # duplicates of these packed ops -- they must not be captured.)
-      if ed_store and self.ctx.logs_ops:
-        for msg in msgs:
-          self.ctx.store.append(msg, self.ctx.epoch, self.flags)
-
-      if self.ctx.is_authority:
-        # Canonical ops originate from the authority. Re-origin the source to us
-        # and deliver to ALL subscribers -- including the original writer
-        # (return-to-source) -- so writers learn the canonical order/value and
-        # converge. LSN dedup in process_message keeps this idempotent and
-        # loop-free (receivers won't echo back to us: we're in their source).
-        let canon_ctx = OperationContext.init(source = [self.ctx.id].to_hash_set)
-        for msg in msgs:
-          self.ctx.fanout(msg, canon_ctx, self.flags, self.ctx.subscribers)
-      else:
-        let targets =
-          self.ctx.subscribers.filter_it(it.ctx_id notin op_ctx.source)
-        for msg in msgs:
-          self.ctx.fanout(msg, op_ctx, self.flags, targets)
+      send_ops(self.ctx, obj, id, self.flags, O is T, msgs, op_ctx)
 
     when ed_network:
       self.ctx.tick_reactor
